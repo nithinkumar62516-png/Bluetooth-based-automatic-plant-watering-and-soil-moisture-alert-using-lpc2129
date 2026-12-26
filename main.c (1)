@@ -1,0 +1,148 @@
+#include <lpc21xx.h>
+#include <string.h>
+
+#include "motor.h"
+#include "delay.h"
+#include "lcd.h"
+#include "uart.h"
+
+#define SOIL_SENSOR (1U << 2)
+
+char received_msg[100];
+
+/* Read soil sensor */
+int soil_sensor_read(void)
+{
+    if((IOPIN0 & SOIL_SENSOR) == 0)
+    {
+        return 0;   // WET
+    }
+    else
+    {
+        return 1;   // DRY
+    }
+}
+
+/* Receive Bluetooth message */
+void BLUETOOTH_RECEIVE(char *str)
+{
+    unsigned int i = 0;
+    unsigned char ch;
+
+    do
+    {
+        ch = UART0_RX();
+    }
+    while(ch == '\r' || ch == '\n');
+
+    while(i < 99)
+    {
+        if(ch == '\r' || ch == '\n')
+        {
+            break;
+        }
+
+        str[i] = ch;
+        i++;
+
+        ch = UART0_RX();
+    }
+
+    str[i] = '\0';
+}
+
+int main(void)
+{
+    int soil_status;
+
+    /* Configure GPIO */
+    PINSEL0 &= ~((3U << 4) | 0xFFFF0000);
+    PINSEL1 &= ~0x00000FFF;
+
+    /* Soil sensor input */
+    IODIR0 &= ~SOIL_SENSOR;
+
+    /* Motor output */
+    IODIR0 |= MOTOR_IN | MOTOR_OUT;
+
+    MOTOR_OFF();
+
+    /* Initialize UART and LCD */
+    UART0_CONFIG();
+    LCD_INITIALIZATION();
+
+    /* Startup display */
+    LCD_COMMAND(0x01);
+    LCD_COMMAND(0x80);
+    LCD_STR("SMART IRRIGATION");
+
+    UART0_STRING("BLUETOOTH READY\r\n");
+
+    delay_milliseconds(1000);
+
+    while(1)
+    {
+        /* Receive Bluetooth command */
+        BLUETOOTH_RECEIVE(received_msg);
+
+        /* Display received message */
+        LCD_COMMAND(0x01);
+        LCD_COMMAND(0x80);
+        LCD_STR("MSG RECEIVED");
+
+        delay_milliseconds(500);
+
+        /* STATUS COMMAND */
+        if(strcmp(received_msg, "status") == 0)
+        {
+            soil_status = soil_sensor_read();
+
+            LCD_COMMAND(0x01);
+            LCD_COMMAND(0x80);
+
+            if(soil_status == 1)
+            {
+                LCD_STR("SOIL IS DRY");
+                UART0_STRING("SOIL IS DRY\r\n");
+            }
+
+            if(soil_status == 0)
+            {
+                LCD_STR("SOIL IS WET");
+                UART0_STRING("SOIL IS WET\r\n");
+            }
+        }
+
+        /* PUMP ON COMMAND */
+        else if(strcmp(received_msg, "pump on") == 0)
+        {
+            MOTOR_ON();
+
+            LCD_COMMAND(0x01);
+            LCD_COMMAND(0x80);
+            LCD_STR("PUMP ON");
+
+            UART0_STRING("PUMP ON\r\n");
+
+            delay_seconds(60);
+
+            MOTOR_OFF();
+
+            LCD_COMMAND(0x01);
+            LCD_COMMAND(0x80);
+            LCD_STR("PUMP OFF");
+
+            UART0_STRING("PUMP OFF\r\n");
+        }
+
+        /* INVALID COMMAND */
+        else
+        {
+            LCD_COMMAND(0x01);
+            LCD_COMMAND(0x80);
+            LCD_STR("INVALID COMMAND");
+
+            UART0_STRING("INVALID COMMAND\r\n");
+        }
+    }
+}
